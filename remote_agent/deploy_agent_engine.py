@@ -30,8 +30,31 @@ class ADKReasoningEngineAgent:
         from google.genai import Client
         from functools import cached_property
         
-        # 1. Custom model subclass wrapper to strip part_metadata (b/520744396)
+        # 1. Initialize OpenTelemetry tracing to export telemetry to GCP Cloud Trace
+        try:
+            from opentelemetry import trace
+            from opentelemetry.sdk.trace import TracerProvider
+            from opentelemetry.sdk.trace.export import BatchSpanProcessor
+            from opentelemetry.exporter.google_cloud import GoogleCloudStructuredLogSpanExporter
+            
+            if not isinstance(trace.get_tracer_provider(), TracerProvider):
+                provider = TracerProvider()
+                processor = BatchSpanProcessor(GoogleCloudStructuredLogSpanExporter())
+                provider.add_span_processor(processor)
+                trace.set_tracer_provider(provider)
+                print("[Telemetry] OpenTelemetry Google Cloud Trace exporter successfully initialized.")
+        except Exception as e:
+            print(f"[Telemetry] OpenTelemetry initialization warning: {e}")
+
+        # 2. Custom model subclass wrapper to strip part_metadata (b/520744396)
         class VertexGemini(Gemini):
+            @cached_property
+            def api_client(self) -> Client:
+                # Force the Google GenAI SDK to use Vertex AI API backend
+                project = os.getenv("GCP_PROJECT_ID") or os.getenv("GOOGLE_CLOUD_PROJECT")
+                location = os.getenv("GCP_LOCATION", "us-central1")
+                return Client(vertexai=True, project=project, location=location)
+
             async def generate_content_async(self, llm_request, stream=False):
                 if llm_request.contents:
                     for content in llm_request.contents:
@@ -134,7 +157,10 @@ def deploy():
         requirements=[
             "google-genai",
             "google-adk[a2a]",
-            "google-cloud-bigquery"
+            "google-cloud-bigquery",
+            "opentelemetry-api",
+            "opentelemetry-sdk",
+            "opentelemetry-exporter-google-cloud"
         ],
         display_name="ADK BigQuery Remote Agent"
     )
