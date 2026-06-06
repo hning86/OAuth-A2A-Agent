@@ -23,12 +23,16 @@ class ADKReasoningEngineAgent:
     def set_up(self):
         """Initializes the model client, MCP Toolset, and ADK Agent on the cloud instance."""
         import os
+        # Force ADK/GenAI SDK to use Vertex AI API backend via environment variables
+        os.environ["GOOGLE_GENAI_USE_VERTEXAI"] = "TRUE"
+        os.environ["GCP_PROJECT_ID"] = self.project_id
+        os.environ["GOOGLE_CLOUD_PROJECT"] = self.project_id
+        
         from google.adk.agents.llm_agent import Agent
         from google.adk.tools import McpToolset
         from google.adk.tools.mcp_tool import SseConnectionParams
         from google.adk.models import Gemini
         from google.genai import Client
-        from functools import cached_property
         
         # 1. Initialize OpenTelemetry tracing to export telemetry to GCP Cloud Trace
         try:
@@ -48,13 +52,6 @@ class ADKReasoningEngineAgent:
 
         # 2. Custom model subclass wrapper to strip part_metadata (b/520744396)
         class VertexGemini(Gemini):
-            @cached_property
-            def api_client(self) -> Client:
-                # Force the Google GenAI SDK to use Vertex AI API backend
-                project = os.getenv("GCP_PROJECT_ID") or os.getenv("GOOGLE_CLOUD_PROJECT")
-                location = os.getenv("GCP_LOCATION", "us-central1")
-                return Client(vertexai=True, project=project, location=location)
-
             async def generate_content_async(self, llm_request, stream=False):
                 if llm_request.contents:
                     for content in llm_request.contents:
