@@ -12,6 +12,16 @@ from google.genai import Client
 
 from functools import cached_property
 
+# Custom Gemini Model adapter class to support running under Vertex AI endpoints.
+# 
+# Why is this necessary?
+# 1. ADK's internal A2A request serializers (e.g., part_converter.py) pack request-scoped metadata
+#    and map it directly onto the 'part_metadata' field of google.genai.types.Part.
+# 2. When the google-genai SDK is initialized in Vertex AI mode (GOOGLE_GENAI_USE_VERTEXAI=TRUE),
+#    it strictly validates request schemas client-side and throws a ValueError if 'part_metadata'
+#    is present on any part in the history (as the GCP Vertex AI API endpoint does not define it).
+# 3. This subclass intercepts generate_content_async and strips the 'part_metadata' fields to prevent
+#    GCP gateway validation errors, serving as a clean workaround (tracked via bug b/520744396).
 class VertexGemini(Gemini):
     async def generate_content_async(self, llm_request, stream=False):
         if llm_request.contents:
