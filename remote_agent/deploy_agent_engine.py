@@ -23,18 +23,23 @@ class ADKReasoningEngineAgent:
     def set_up(self):
         """Initializes the model client, MCP Toolset, and ADK Agent on the cloud instance."""
         import os
-        # Force ADK/GenAI SDK to use Vertex AI API backend via environment variables
+        import sys
+        
+        # 1. Add current directory/parent directory to system path to resolve imports on cloud runtime
+        current_dir = os.path.dirname(os.path.abspath(__file__))
+        parent_dir = os.path.dirname(current_dir)
+        if parent_dir not in sys.path:
+            sys.path.append(parent_dir)
+        if current_dir not in sys.path:
+            sys.path.append(current_dir)
+            
+        # 2. Inject required environment variables before importing remote_agent
         os.environ["GOOGLE_GENAI_USE_VERTEXAI"] = "TRUE"
         os.environ["GCP_PROJECT_ID"] = self.project_id
         os.environ["GOOGLE_CLOUD_PROJECT"] = self.project_id
+        os.environ["MCP_SERVER_URL"] = self.mcp_server_url
         
-        from google.adk.agents.llm_agent import Agent
-        from google.adk.tools import McpToolset
-        from google.adk.tools.mcp_tool import SseConnectionParams
-        from google.adk.models import Gemini
-        from google.genai import Client
-        
-        # 1. Initialize OpenTelemetry tracing to export telemetry to GCP Cloud Trace
+        # 3. Import OpenTelemetry tracing exporter for logging spans to GCP Cloud Trace
         try:
             from opentelemetry import trace
             from opentelemetry.sdk.trace import TracerProvider
@@ -50,56 +55,9 @@ class ADKReasoningEngineAgent:
         except Exception as e:
             print(f"[Telemetry] OpenTelemetry initialization warning: {e}")
 
-        # 2. Custom model subclass wrapper to strip part_metadata (b/520744396)
-        class VertexGemini(Gemini):
-            async def generate_content_async(self, llm_request, stream=False):
-                if llm_request.contents:
-                    for content in llm_request.contents:
-                        if content.parts:
-                            for part in content.parts:
-                                for attr in ["metadata", "part_metadata", "partMetadata"]:
-                                    if hasattr(part, attr):
-                                        try:
-                                            setattr(part, attr, None)
-                                        except Exception:
-                                            pass
-                                    elif isinstance(part, dict) and attr in part:
-                                        try:
-                                            part[attr] = None
-                                        except Exception:
-                                            pass
-                async for response in super().generate_content_async(llm_request, stream):
-                    yield response
-
-        # 2. Setup connection params pointing to the Cloud Run FastMCP server
-        # Inside Reasoning Engine, GCP Service Identity is used to authenticate to the container.
-        connection_params = SseConnectionParams(
-            url=self.mcp_server_url,
-            headers={} 
-        )
-        
-        # 3. Dynamic header provider to propagate the oauth token during query execution
-        def propagate_headers_provider(readonly_context) -> dict[str, str]:
-            headers = {}
-            token = os.getenv("X_USER_OAUTH_TOKEN")
-            if token:
-                headers["X-User-OAuth-Token"] = token
-            headers["X-GCP-Project-Id"] = self.project_id
-            return headers
-
-        mcp_toolset = McpToolset(
-            connection_params=connection_params,
-            header_provider=propagate_headers_provider
-        )
-        
-        # 4. Instantiate our target ADK Agent
-        self.agent = Agent(
-            model=VertexGemini(model="gemini-2.5-flash"),
-            name="remote_data_agent",
-            description="Agent with access to the custom BigQuery MCP tools.",
-            instruction="Use get_popular_names to run analysis when the user asks.",
-            tools=[mcp_toolset]
-        )
+        # 4. Import the pre-defined agent directly from our Remote Agent service module
+        from remote_agent.remote_agent import remote_data_agent
+        self.agent = remote_data_agent
         
     def query(self, message: str, user_oauth_token: str = None) -> dict[str, Any]:
         """Runs the query execution through ADK's InMemoryRunner.
