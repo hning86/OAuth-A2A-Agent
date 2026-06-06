@@ -1,0 +1,109 @@
+import contextvars
+from typing import Any
+from google.adk.agents.llm_agent import Agent
+from google.adk.a2a.utils.agent_to_a2a import to_a2a
+from google.adk.tools import FunctionTool, ToolContext, McpToolset
+from mcp import StdioServerParameters
+from starlette.middleware import Middleware
+from starlette.middleware.base import BaseHTTPMiddleware
+import os
+from google.adk.models import Gemini
+from google.genai import Client
+
+from functools import cached_property
+
+class VertexGemini(Gemini):
+    async def generate_content_async(self, llm_request, stream=False):
+        if llm_request.contents:
+            for content in llm_request.contents:
+                if content.parts:
+                    for part in content.parts:
+                        print(f"[VertexGemini Override] Part type: {type(part)}, part_metadata: {getattr(part, 'part_metadata', 'N/A')}")
+                        for attr in ["metadata", "part_metadata", "partMetadata"]:
+                            if hasattr(part, attr):
+                                try:
+                                    setattr(part, attr, None)
+                                    print(f"[VertexGemini Override] Successfully set part.{attr} to None")
+                                except Exception as e:
+                                    print(f"[VertexGemini Override] Failed to set part.{attr} to None: {e}")
+                            elif isinstance(part, dict) and attr in part:
+                                try:
+                                    part[attr] = None
+                                    print(f"[VertexGemini Override] Successfully set dict part[{attr}] to None")
+                                except Exception as e:
+                                    print(f"[VertexGemini Override] Failed to set dict part[{attr}] to None: {e}")
+        async for response in super().generate_content_async(llm_request, stream):
+            yield response
+
+# Contextvar to hold the token during the request lifecycle
+current_user_token = contextvars.ContextVar("current_user_token", default=None)
+
+class TokenExtractionMiddleware(BaseHTTPMiddleware):
+    async def dispatch(self, request, call_next):
+        # Print all headers for debugging
+        print(f"[Remote Agent Service] Request Headers: {dict(request.headers)}")
+        # Extract the OAuth token from incoming A2A headers
+        token = request.headers.get("X-User-OAuth-Token")
+        if token:
+            print(f"[Remote Agent Service] Extracted User OAuth Token: {token[:10]}...")
+            current_user_token.set(token)
+        else:
+            print("[Remote Agent Service] No User OAuth Token found in request headers.")
+        response = await call_next(request)
+        return response
+
+def propagate_headers_provider(readonly_context) -> dict[str, str]:
+    headers = {}
+    token = current_user_token.get()
+    if token:
+        print("[Remote Agent Header Provider] Injecting User OAuth Token into tool request headers...")
+        headers["X-User-OAuth-Token"] = token
+    gcp_project_id = os.getenv("GCP_PROJECT_ID")
+    if gcp_project_id:
+        headers["X-GCP-Project-Id"] = gcp_project_id
+    return headers
+
+from google.adk.tools.mcp_tool import SseConnectionParams
+
+mcp_server_url = os.getenv("MCP_SERVER_URL")
+
+if mcp_server_url:
+    print(f"[Remote Agent] Connecting to remote MCP server via SSE at: {mcp_server_url}")
+    headers = {}
+    gcp_identity_token = os.getenv("GCP_IDENTITY_TOKEN")
+    if gcp_identity_token:
+        print("[Remote Agent] Injecting GCP Identity Token into request headers...")
+        headers["Authorization"] = f"Bearer {gcp_identity_token}"
+    connection_params = SseConnectionParams(url=mcp_server_url, headers=headers)
+else:
+    print("[Remote Agent] Connecting to local MCP server via Stdio")
+    connection_params = StdioServerParameters(
+        command="uv",
+        args=["run", "mcp_server.py"],
+        cwd=os.path.abspath(
+            os.path.join(os.path.dirname(os.path.abspath(__file__)), "../mcp_server")
+        ),
+    )
+
+# Instantiate the McpToolset pointing to our FastMCP server
+mcp_toolset = McpToolset(
+    connection_params=connection_params,
+    header_provider=propagate_headers_provider
+)
+
+
+# Setup Remote Agent
+remote_data_agent = Agent(
+    model=VertexGemini(model="gemini-3.5-flash"),
+    name="remote_data_agent",
+    description="Agent with access to the custom BigQuery MCP tools.",
+    instruction="Use get_popular_names to run analysis when the user asks.",
+    tools=[mcp_toolset],
+)
+
+# Convert to A2A app and attach our middleware
+a2a_app = to_a2a(remote_data_agent, port=8001)
+a2a_app.add_middleware(TokenExtractionMiddleware)
+
+if __name__ == "__main__":
+    print("[Remote Agent] Initialized A2A app with TokenExtractionMiddleware on port 8001.")
