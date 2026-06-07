@@ -138,7 +138,7 @@ async def simulate(query: str = Query(..., description="User query message")):
             remote_display_name = "ADK BigQuery Remote Agent"
             
             engine = None
-            remote_engine_id = "projects/840328373082/locations/us-central1/reasoningEngines/4399461032813133824" # fallback
+            remote_engine_id = None
             
             for eng in engines:
                 if eng.display_name == router_display_name:
@@ -150,6 +150,8 @@ async def simulate(query: str = Query(..., description="User query message")):
                     
             if not engine:
                 raise ValueError(f"No Reasoning Engine found with display_name: '{router_display_name}' in this project/region.")
+            if not remote_engine_id:
+                raise ValueError(f"No Reasoning Engine found with display_name: '{remote_display_name}' in this project/region.")
 
             stream_request = StreamQueryReasoningEngineRequest(
                 name=engine.resource_name,
