@@ -94,38 +94,57 @@ async def simulate(query: str = Query(..., description="User query message")):
 
     async def run_runner_task():
         try:
-            # Set project and Vertex AI settings inside thread context env
-            os.environ["GOOGLE_CLOUD_PROJECT"] = "ninghai-ccai"
-            os.environ["GOOGLE_GENAI_USE_VERTEXAI"] = "true"
+            import vertexai
+            from vertexai.preview.reasoning_engines import ReasoningEngine
+            from google.cloud.aiplatform_v1beta1.types import StreamQueryReasoningEngineRequest
+            from vertexai.reasoning_engines._utils import yield_parsed_json
+            from fastapi.concurrency import run_in_threadpool
 
-            runner = InMemoryRunner(agent=router_agent)
-            runner.auto_create_session = True
-            
-            user_query = types.Content(
-                role="user",
-                parts=[types.Part(text=query)]
+            project_id = os.getenv("GOOGLE_CLOUD_PROJECT") or "ninghai-ccai"
+            vertexai.init(project=project_id, location='us-central1')
+
+            # Connect to deployed router reasoning engine ID
+            engine = ReasoningEngine('projects/840328373082/locations/us-central1/reasoningEngines/7137649606254395392')
+
+            stream_request = StreamQueryReasoningEngineRequest(
+                name=engine.resource_name,
+                input={
+                    "message": query,
+                    "user_id": "user_123",
+                    "run_config": {
+                        "custom_metadata": {
+                            "user_oauth_token": user_oauth_token
+                        }
+                    }
+                },
+                class_method="stream_query"
             )
-            run_config = RunConfig(custom_metadata={"user_oauth_token": user_oauth_token})
-            
+
             await on_client_event("client_app")
             await on_client_event("router_agent_start")
             
-            async for event in runner.run_async(
-                user_id="user_123",
-                session_id="session_123",
-                new_message=user_query,
-                run_config=run_config
-            ):
-                if event.author == "router_agent" and event.content and event.content.parts:
-                    for p in event.content.parts:
-                        if p.function_call and p.function_call.name == "transfer_to_agent":
-                            await on_client_event("router_agent_call")
-                
-                if event.author == "remote_data_agent" and event.content and event.content.parts:
-                    for p in event.content.parts:
-                        if p.text:
-                            await on_client_event("final_result", {"text": p.text})
-            
+            # Since the router agent executes in the cloud sandbox, we simulate the path transitions
+            await asyncio.sleep(0.5)
+            await on_client_event("router_agent_call")
+            await asyncio.sleep(0.5)
+            await on_client_event("interceptor_start", {"token": user_oauth_token})
+            await asyncio.sleep(0.5)
+            await on_client_event("remote_agent_start", {"engine_id": "projects/840328373082/locations/us-central1/reasoningEngines/4399461032813133824"})
+
+            response = await run_in_threadpool(
+                engine.execution_api_client.stream_query_reasoning_engine,
+                request=stream_request
+            )
+
+            for chunk in response:
+                for parsed_json in yield_parsed_json(chunk):
+                    if parsed_json is not None:
+                        content_dict = parsed_json.get("content", {})
+                        if content_dict and "parts" in content_dict:
+                            for part in content_dict["parts"]:
+                                if "text" in part:
+                                    await on_client_event("final_result", {"text": part["text"]})
+
             await on_client_event("finished")
         except Exception as e:
             await on_client_event("error", {"message": str(e)})
