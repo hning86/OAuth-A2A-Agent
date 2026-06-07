@@ -68,8 +68,18 @@ async def main():
     project_id = os.getenv("GOOGLE_CLOUD_PROJECT") or "ninghai-ccai"
     vertexai.init(project=project_id, location='us-central1')
 
-    print("\n--- Connecting to deployed Router Agent on Vertex AI ---")
-    engine = ReasoningEngine('projects/840328373082/locations/us-central1/reasoningEngines/7137649606254395392')
+    print("\n--- Connecting to deployed Router Agent on Vertex AI (Dynamically Resolved) ---")
+    display_name = "ADK Router Agent"
+    engines = ReasoningEngine.list()
+    engine = None
+    for eng in engines:
+        if eng.display_name == display_name:
+            print(f"[Registry Lookup] Found matching engine: {eng.display_name} -> {eng.resource_name}")
+            engine = eng
+            break
+            
+    if not engine:
+        raise ValueError(f"No Reasoning Engine found with display_name: '{display_name}' in this project/region.")
 
     # 4. Run the query through the router agent
     print("\n--- Running user query through the agentic chain ---")

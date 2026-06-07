@@ -131,8 +131,18 @@ async def simulate(query: str = Query(..., description="User query message")):
             project_id = os.getenv("GOOGLE_CLOUD_PROJECT") or "ninghai-ccai"
             vertexai.init(project=project_id, location='us-central1')
 
-            # Connect to deployed router reasoning engine ID
-            engine = ReasoningEngine('projects/840328373082/locations/us-central1/reasoningEngines/7137649606254395392')
+            # Look up the ADK Router Agent reasoning engine dynamically from the registry at runtime
+            display_name = "ADK Router Agent"
+            engines = await run_in_threadpool(ReasoningEngine.list)
+            engine = None
+            for eng in engines:
+                if eng.display_name == display_name:
+                    print(f"[Registry Lookup] Found matching engine: {eng.display_name} -> {eng.resource_name}")
+                    engine = eng
+                    break
+                    
+            if not engine:
+                raise ValueError(f"No Reasoning Engine found with display_name: '{display_name}' in this project/region.")
 
             stream_request = StreamQueryReasoningEngineRequest(
                 name=engine.resource_name,
