@@ -127,7 +127,7 @@ remote_data_agent = Agent(
     model=VertexGemini(model="gemini-2.5-flash"),
     name="remote_data_agent",
     description="Agent with access to the custom BigQuery MCP tools.",
-    instruction="Use get_popular_names to run analysis when the user asks.",
+    instruction="Use get_names_by_popularity to run analysis when the user asks.",
     tools=[mcp_toolset],
 )
 
