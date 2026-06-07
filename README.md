@@ -114,3 +114,22 @@ To test the system locally:
    **`http://localhost:8080/static/index.html`**
 4. Click **🔑 Authenticate** (which opens a popup to Google's consent screen).
 5. Once authenticated, type in your query (e.g. *"Find the 5 most popular names in Wisconsin"*) and click **🚀 Run Simulation**.
+
+---
+
+## Troubleshooting & Gotchas
+
+### 1. Reasoning Engine Startup Crashes (mTLS Telemetry Failures)
+* **Symptom**: The deployed Vertex AI Reasoning Engine fails to start or respond, showing `UserCodeControlPlaneError` or `SSLError` when trying to connect to `telemetry.mtls.googleapis.com:443`.
+* **Fix**: Disable Cloud Telemetry in the agent's environment:
+  1. In the agent's `.env` configuration file, set `GOOGLE_CLOUD_AGENT_ENGINE_ENABLE_TELEMETRY=false`.
+  2. Remove the `--otel_to_cloud` parameter from the `adk deploy` commands in the deployment scripts.
+
+### 2. Authentication Errors on Cloud Run (`client_secrets.json` Not Found)
+* **Symptom**: `FileNotFoundError: [Errno 2] No such file or directory: '/app/client_app/client_secrets.json'` when hitting `/api/auth_url`.
+* **Fix**: Ensure `client_secrets.json` is packaged in the build context. Create a `.gcloudignore` file to overwrite the default `.gitignore` exclusions so that Cloud Build includes `client_secrets.json` during docker compilation.
+
+### 3. Google OAuth `redirect_uri_mismatch` on Cloud Run
+* **Symptom**: Google displays `Error 400: redirect_uri_mismatch` during the browser consent popup.
+* **Fix**: Cloud Run load balancers perform SSL termination and forward traffic to the container using HTTP. You must dynamically detect if the container is running in Cloud Run (`K_SERVICE` env variable) and replace the redirect URI's scheme from `http://` to `https://` to match Google's credentials console.
+
