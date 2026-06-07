@@ -4,7 +4,7 @@ import asyncio
 import json
 import threading
 from typing import Optional
-from fastapi import FastAPI, Query
+from fastapi import FastAPI, Query, Request
 from fastapi.responses import RedirectResponse, StreamingResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from google_auth_oauthlib.flow import InstalledAppFlow
@@ -31,13 +31,14 @@ user_oauth_token = None
 current_flow = None
 
 @app.get("/")
-def read_root(code: Optional[str] = None, state: Optional[str] = None):
+def read_root(request: Request, code: Optional[str] = None, state: Optional[str] = None):
     global user_oauth_token, current_flow
     if code and state:
         try:
-            # Complete the flow using the query params
+            # Complete the flow using the dynamic callback URL from the request base url
             os.environ["OAUTHLIB_INSECURE_TRANSPORT"] = "1"
-            callback_url = f"http://localhost:8080/?code={code}&state={state}"
+            base_url = str(request.base_url)
+            callback_url = f"{base_url}?code={code}&state={state}"
             current_flow.fetch_token(authorization_response=callback_url)
             user_oauth_token = current_flow.credentials.token
             print(f"[OAuth Callback] Successfully acquired token: {user_oauth_token[:15]}...")
@@ -68,7 +69,7 @@ def read_root(code: Optional[str] = None, state: Optional[str] = None):
     return RedirectResponse(url="/static/index.html")
 
 @app.get("/api/auth_url")
-def trigger_auth():
+def trigger_auth(request: Request):
     global user_oauth_token, current_flow
     user_oauth_token = None
     
@@ -80,7 +81,7 @@ def trigger_auth():
         client_secrets_path,
         scopes=['https://www.googleapis.com/auth/bigquery']
     )
-    current_flow.redirect_uri = "http://localhost:8080/"
+    current_flow.redirect_uri = str(request.base_url)
     
     auth_url, _ = current_flow.authorization_url(prompt='consent')
     return {"url": auth_url}
