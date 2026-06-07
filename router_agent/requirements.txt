@@ -1,0 +1,5 @@
+google-adk[a2a]>=2.2.0
+httpx>=0.28.1
+opentelemetry-api
+opentelemetry-sdk
+opentelemetry-exporter-gcp-trace
