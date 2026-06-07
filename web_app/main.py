@@ -38,6 +38,8 @@ def read_root(request: Request, code: Optional[str] = None, state: Optional[str]
             # Complete the flow using the dynamic callback URL from the request base url
             os.environ["OAUTHLIB_INSECURE_TRANSPORT"] = "1"
             base_url = str(request.base_url)
+            if os.getenv("K_SERVICE"):
+                base_url = base_url.replace("http://", "https://")
             callback_url = f"{base_url}?code={code}&state={state}"
             current_flow.fetch_token(authorization_response=callback_url)
             user_oauth_token = current_flow.credentials.token
@@ -81,7 +83,10 @@ def trigger_auth(request: Request):
         client_secrets_path,
         scopes=['https://www.googleapis.com/auth/bigquery']
     )
-    current_flow.redirect_uri = str(request.base_url)
+    base_url = str(request.base_url)
+    if os.getenv("K_SERVICE"):
+        base_url = base_url.replace("http://", "https://")
+    current_flow.redirect_uri = base_url
     
     auth_url, _ = current_flow.authorization_url(prompt='consent')
     return {"url": auth_url}
