@@ -19,7 +19,7 @@ RUN pip install --no-cache-dir .
 # Copy source folders
 COPY router_agent/ /app/router_agent/
 COPY web_app/ /app/web_app/
-COPY client_app/ /app/client_app/
+COPY client_app/client_secrets.json /app/client_app/client_secrets.json
 
 # Expose port 8080 (Cloud Run port)
 EXPOSE 8080
