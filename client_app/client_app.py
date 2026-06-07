@@ -53,10 +53,10 @@ async def main():
         traceback.print_exc()
         return
 
-    # 2. Inject environment variables for project
-    os.environ["GCP_PROJECT_ID"] = "ninghai-ccai"
-    os.environ["GOOGLE_CLOUD_PROJECT"] = "ninghai-ccai"
-    os.environ["GOOGLE_GENAI_USE_VERTEXAI"] = "true"
+    # 2. Load environment variables from .env file
+    from dotenv import load_dotenv
+    dotenv_path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), '.env')
+    load_dotenv(dotenv_path)
 
 
     # 3. Setup Runner with the router agent

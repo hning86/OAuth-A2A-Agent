@@ -18,9 +18,8 @@ def get_real_token():
     return credentials.token
 
 async def main():
-    # Set GCP project and force Vertex AI mode in env
-    os.environ["GOOGLE_CLOUD_PROJECT"] = "ninghai-ccai"
-    os.environ["GOOGLE_GENAI_USE_VERTEXAI"] = "true"
+    from dotenv import load_dotenv
+    load_dotenv()
     
     print("Obtaining real OAuth token...")
     token = get_real_token()
