@@ -5,7 +5,7 @@ import json
 import threading
 from typing import Optional
 from fastapi import FastAPI, Query
-from fastapi.responses import RedirectResponse, StreamingResponse
+from fastapi.responses import RedirectResponse, StreamingResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from google_auth_oauthlib.flow import InstalledAppFlow
 from dotenv import load_dotenv
@@ -28,39 +28,48 @@ app.mount("/static", StaticFiles(directory="web_app/static"), name="static")
 
 # Global authentication state
 user_oauth_token = None
-auth_thread = None
 current_flow = None
-active_auth_url = None
-
-def run_oauth_flow_thread(flow):
-    global user_oauth_token, active_auth_url
-    try:
-        credentials = flow.run_local_server(
-            host='localhost',
-            bind_addr='127.0.0.1',
-            port=8080,
-            open_browser=False,
-            prompt='consent'
-        )
-        user_oauth_token = credentials.token
-        print(f"[Auth Thread] Successfully acquired access token: {user_oauth_token[:15]}...")
-    except Exception as e:
-        print(f"[Auth Thread] Error during InstalledAppFlow: {e}")
-    finally:
-        active_auth_url = None
 
 @app.get("/")
-def read_root():
+def read_root(code: Optional[str] = None, state: Optional[str] = None):
+    global user_oauth_token, current_flow
+    if code and state:
+        try:
+            # Complete the flow using the query params
+            os.environ["OAUTHLIB_INSECURE_TRANSPORT"] = "1"
+            callback_url = f"http://localhost:8080/?code={code}&state={state}"
+            current_flow.fetch_token(authorization_response=callback_url)
+            user_oauth_token = current_flow.credentials.token
+            print(f"[OAuth Callback] Successfully acquired token: {user_oauth_token[:15]}...")
+            
+            # Return an HTML page that closes itself automatically
+            return HTMLResponse(content="""
+            <html>
+              <head>
+                <script>
+                  try {
+                    window.close();
+                  } catch(e) {
+                    console.error(e);
+                  }
+                </script>
+              </head>
+              <body style="background: #0f172a; color: #f8fafc; font-family: system-ui, sans-serif; text-align: center; padding-top: 100px;">
+                <h2 style="color: #10b981;">Authentication Successful!</h2>
+                <p>This window will close automatically.</p>
+              </body>
+            </html>
+            """)
+        except Exception as e:
+            print(f"[OAuth Callback] Error exchanging token: {e}")
+            return HTMLResponse(content=f"<h3>Authentication Failed</h3><p>{str(e)}</p>")
+            
+    # Regular user landing page: redirect to static dashboard
     return RedirectResponse(url="/static/index.html")
 
 @app.get("/api/auth_url")
 def trigger_auth():
-    global auth_thread, user_oauth_token, current_flow, active_auth_url
-    
-    # If a flow is already active, return the existing URL
-    if active_auth_url and auth_thread and auth_thread.is_alive():
-        return {"url": active_auth_url}
-        
+    global user_oauth_token, current_flow
     user_oauth_token = None
     
     client_secrets_path = os.path.join(
@@ -74,11 +83,6 @@ def trigger_auth():
     current_flow.redirect_uri = "http://localhost:8080/"
     
     auth_url, _ = current_flow.authorization_url(prompt='consent')
-    active_auth_url = auth_url
-    
-    auth_thread = threading.Thread(target=run_oauth_flow_thread, args=(current_flow,), daemon=True)
-    auth_thread.start()
-    
     return {"url": auth_url}
 
 @app.get("/api/auth_status")
@@ -200,5 +204,5 @@ async def simulate(query: str = Query(..., description="User query message")):
 
 if __name__ == "__main__":
     import uvicorn
-    # Run server on port 8000
-    uvicorn.run(app, host="0.0.0.0", port=8000)
+    # Run server on port 8080
+    uvicorn.run(app, host="0.0.0.0", port=8080)
