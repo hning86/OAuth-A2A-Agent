@@ -75,7 +75,7 @@ async def main():
     for eng in engines:
         if eng.display_name == display_name:
             print(f"[Registry Lookup] Found matching engine: {eng.display_name} -> {eng.resource_name}")
-            engine = eng
+            engine = ReasoningEngine(eng.resource_name)
             break
             
     if not engine:
