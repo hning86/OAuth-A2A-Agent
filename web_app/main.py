@@ -29,30 +29,25 @@ app.mount("/static", StaticFiles(directory="web_app/static"), name="static")
 # Global authentication state
 user_oauth_token = None
 auth_thread = None
+current_flow = None
+active_auth_url = None
 
-def run_oauth_flow_thread():
-    global user_oauth_token
+def run_oauth_flow_thread(flow):
+    global user_oauth_token, active_auth_url
     try:
-        client_secrets_path = os.path.join(
-            os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-            'client_app', 'client_secrets.json'
-        )
-        flow = InstalledAppFlow.from_client_secrets_file(
-            client_secrets_path,
-            scopes=['https://www.googleapis.com/auth/bigquery']
-        )
-        # This starts a local HTTP redirect server on port 8080 and automatically opens the browser
         credentials = flow.run_local_server(
             host='localhost',
             bind_addr='127.0.0.1',
             port=8080,
-            open_browser=True,
+            open_browser=False,
             prompt='consent'
         )
         user_oauth_token = credentials.token
         print(f"[Auth Thread] Successfully acquired access token: {user_oauth_token[:15]}...")
     except Exception as e:
         print(f"[Auth Thread] Error during InstalledAppFlow: {e}")
+    finally:
+        active_auth_url = None
 
 @app.get("/")
 def read_root():
@@ -60,13 +55,31 @@ def read_root():
 
 @app.get("/api/auth_url")
 def trigger_auth():
-    global auth_thread, user_oauth_token
-    # Reset token to force new flow
+    global auth_thread, user_oauth_token, current_flow, active_auth_url
+    
+    # If a flow is already active, return the existing URL
+    if active_auth_url and auth_thread and auth_thread.is_alive():
+        return {"url": active_auth_url}
+        
     user_oauth_token = None
-    if auth_thread is None or not auth_thread.is_alive():
-        auth_thread = threading.Thread(target=run_oauth_flow_thread, daemon=True)
-        auth_thread.start()
-    return {"status": "started"}
+    
+    client_secrets_path = os.path.join(
+        os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+        'client_app', 'client_secrets.json'
+    )
+    current_flow = InstalledAppFlow.from_client_secrets_file(
+        client_secrets_path,
+        scopes=['https://www.googleapis.com/auth/bigquery']
+    )
+    current_flow.redirect_uri = "http://localhost:8080/"
+    
+    auth_url, _ = current_flow.authorization_url(prompt='consent')
+    active_auth_url = auth_url
+    
+    auth_thread = threading.Thread(target=run_oauth_flow_thread, args=(current_flow,), daemon=True)
+    auth_thread.start()
+    
+    return {"url": auth_url}
 
 @app.get("/api/auth_status")
 def get_auth_status():

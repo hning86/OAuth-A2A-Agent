@@ -141,36 +141,63 @@ clearLogsBtn.addEventListener('click', () => {
 authBtn.addEventListener('click', async () => {
     addLog('Initiating OAuth authorization flow...', 'oauth-log');
     
-    // Open authentication URL in a new window/tab
-    window.open('/api/auth_url', '_blank');
-    
-    authStatus.innerText = 'Pending Consent...';
+    authStatus.innerText = 'Initializing...';
     authStatus.className = 'badge badge-red';
     authBtn.disabled = true;
 
-    // Start polling for token status
-    const pollInterval = setInterval(async () => {
-        try {
-            const res = await fetch('/api/auth_status');
-            const data = await res.json();
-            if (data.authenticated) {
-                clearInterval(pollInterval);
-                userToken = data.token;
-                authStatus.innerText = 'Authenticated';
-                authStatus.className = 'badge badge-green';
-                tokenValue.innerText = userToken;
-                tokenDisplay.classList.remove('hidden');
-                runBtn.disabled = false;
-                addLog('Successfully retrieved OAuth Access Token: ' + userToken.substring(0, 15) + '...', 'oauth-log');
-                
-                // Update Client Node
-                nodes.client.classList.add('node-success');
-                document.getElementById('node-client-token').innerText = userToken.substring(0, 15) + '...';
+    try {
+        const res = await fetch('/api/auth_url');
+        const data = await res.json();
+        
+        // Define dimensions for pop-up window centered on screen
+        const width = 600;
+        const height = 650;
+        const left = (window.innerWidth - width) / 2 + window.screenX;
+        const top = (window.innerHeight - height) / 2 + window.screenY;
+        
+        const authWindow = window.open(
+            data.url, 
+            'Google Authorization', 
+            `width=${width},height=${height},left=${left},top=${top},toolbar=no,menubar=no,scrollbars=yes`
+        );
+        
+        authStatus.innerText = 'Pending Consent...';
+        
+        // Start polling for token status
+        const pollInterval = setInterval(async () => {
+            try {
+                const statusRes = await fetch('/api/auth_status');
+                const statusData = await statusRes.json();
+                if (statusData.authenticated) {
+                    clearInterval(pollInterval);
+                    
+                    // Close the pop-up window automatically
+                    if (authWindow) {
+                        authWindow.close();
+                    }
+                    
+                    userToken = statusData.token;
+                    authStatus.innerText = 'Authenticated';
+                    authStatus.className = 'badge badge-green';
+                    tokenValue.innerText = userToken;
+                    tokenDisplay.classList.remove('hidden');
+                    runBtn.disabled = false;
+                    addLog('Successfully retrieved OAuth Access Token: ' + userToken.substring(0, 15) + '...', 'oauth-log');
+                    
+                    // Update Client Node
+                    nodes.client.classList.add('node-success');
+                    document.getElementById('node-client-token').innerText = userToken.substring(0, 15) + '...';
+                }
+            } catch (e) {
+                console.error('Polling failed:', e);
             }
-        } catch (e) {
-            console.error('Polling failed:', e);
-        }
-    }, 1500);
+        }, 1000);
+        
+    } catch (e) {
+        addLog('Failed to start auth flow: ' + e.message, 'error-log');
+        authStatus.innerText = 'Auth Failed';
+        authBtn.disabled = false;
+    }
 });
 
 async function checkAuthStatus() {
