@@ -131,18 +131,25 @@ async def simulate(query: str = Query(..., description="User query message")):
             project_id = os.getenv("GOOGLE_CLOUD_PROJECT") or "ninghai-ccai"
             vertexai.init(project=project_id, location='us-central1')
 
-            # Look up the ADK Router Agent reasoning engine dynamically from the registry at runtime
-            display_name = "ADK Router Agent"
+            # Look up reasoning engines dynamically from the registry at runtime
             engines = await run_in_threadpool(ReasoningEngine.list)
+            
+            router_display_name = "ADK Router Agent"
+            remote_display_name = "ADK BigQuery Remote Agent"
+            
             engine = None
+            remote_engine_id = "projects/840328373082/locations/us-central1/reasoningEngines/4399461032813133824" # fallback
+            
             for eng in engines:
-                if eng.display_name == display_name:
-                    print(f"[Registry Lookup] Found matching engine: {eng.display_name} -> {eng.resource_name}")
+                if eng.display_name == router_display_name:
+                    print(f"[Registry Lookup] Found matching Router Agent: {eng.display_name} -> {eng.resource_name}")
                     engine = ReasoningEngine(eng.resource_name)
-                    break
+                elif eng.display_name == remote_display_name:
+                    print(f"[Registry Lookup] Found matching Remote Agent: {eng.display_name} -> {eng.resource_name}")
+                    remote_engine_id = eng.resource_name
                     
             if not engine:
-                raise ValueError(f"No Reasoning Engine found with display_name: '{display_name}' in this project/region.")
+                raise ValueError(f"No Reasoning Engine found with display_name: '{router_display_name}' in this project/region.")
 
             stream_request = StreamQueryReasoningEngineRequest(
                 name=engine.resource_name,
@@ -167,7 +174,7 @@ async def simulate(query: str = Query(..., description="User query message")):
             await asyncio.sleep(0.5)
             await on_client_event("interceptor_start", {"token": user_oauth_token})
             await asyncio.sleep(0.5)
-            await on_client_event("remote_agent_start", {"engine_id": "projects/840328373082/locations/us-central1/reasoningEngines/4399461032813133824"})
+            await on_client_event("remote_agent_start", {"engine_id": remote_engine_id})
 
             response = await run_in_threadpool(
                 engine.execution_api_client.stream_query_reasoning_engine,
