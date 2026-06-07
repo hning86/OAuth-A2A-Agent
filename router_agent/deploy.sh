@@ -28,7 +28,6 @@ uv run adk deploy agent_engine \
     --region="$REGION" \
     --display_name="$DISPLAY_NAME" \
     --agent_engine_id="7137649606254395392" \
-    --otel_to_cloud \
     router_agent
 
 echo
