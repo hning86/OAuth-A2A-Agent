@@ -5,7 +5,7 @@
 PROJECT_ID=$(gcloud config get-value project 2>/dev/null)
 REGION="us-central1"
 SERVICE_NAME="adk-oauth-web-client"
-IMAGE_TAG="gcr.io/$PROJECT_ID/$SERVICE_NAME:latest"
+IMAGE_TAG="us-central1-docker.pkg.dev/$PROJECT_ID/cloud-run-source-deploy/$SERVICE_NAME:latest"
 
 if [ -z "$PROJECT_ID" ]; then
     echo "Error: No active GCP project configured in gcloud CLI."
@@ -25,7 +25,7 @@ echo
 
 # 1. Build the container image using Google Cloud Build
 echo "Step 1: Building container image in GCP..."
-gcloud builds submit --tag "$IMAGE_TAG" --file=web_app/Dockerfile --project="$PROJECT_ID" .
+gcloud builds submit --tag "$IMAGE_TAG" --project="$PROJECT_ID" .
 
 if [ $? -ne 0 ]; then
     echo "Error: Cloud Build failed."
