@@ -5,7 +5,7 @@ import json
 import threading
 from typing import Optional
 from fastapi import FastAPI, Query, Request
-from fastapi.responses import RedirectResponse, StreamingResponse, HTMLResponse
+from fastapi.responses import RedirectResponse, StreamingResponse, HTMLResponse, FileResponse
 from fastapi.staticfiles import StaticFiles
 from google_auth_oauthlib.flow import InstalledAppFlow
 from dotenv import load_dotenv
@@ -25,6 +25,11 @@ app = FastAPI(title="GCP Multi-Agent OAuth Simulator")
 
 # Serve visual frontend static files
 app.mount("/static", StaticFiles(directory="web_app/static"), name="static")
+
+@app.get("/favicon.ico", include_in_schema=False)
+def favicon():
+    favicon_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static", "favicon.png")
+    return FileResponse(favicon_path)
 
 # Global authentication state
 user_oauth_token = None
