@@ -58,36 +58,52 @@ async def main():
     load_dotenv()
 
 
-    # 3. Setup Runner with the router agent
-    print("\n--- Initializing ADK Runner with router_agent ---")
-    runner = InMemoryRunner(agent=router_agent)
-    runner.auto_create_session = True
+    # 3. Setup client pointing to the deployed router reasoning engine ID
+    import vertexai
+    from vertexai.preview.reasoning_engines import ReasoningEngine
+    from google.cloud.aiplatform_v1beta1.types import StreamQueryReasoningEngineRequest
+    from vertexai.reasoning_engines._utils import yield_parsed_json
+    from fastapi.concurrency import run_in_threadpool
+
+    project_id = os.getenv("GOOGLE_CLOUD_PROJECT") or "ninghai-ccai"
+    vertexai.init(project=project_id, location='us-central1')
+
+    print("\n--- Connecting to deployed Router Agent on Vertex AI ---")
+    engine = ReasoningEngine('projects/840328373082/locations/us-central1/reasoningEngines/7137649606254395392')
 
     # 4. Run the query through the router agent
     print("\n--- Running user query through the agentic chain ---")
-    user_query = types.Content(
-        role="user",
-        parts=[types.Part(text="Find the 5 most popular names in Utah")]
+    query_text = "Find the 5 most popular names in Utah"
+    
+    stream_request = StreamQueryReasoningEngineRequest(
+        name=engine.resource_name,
+        input={
+            "message": query_text,
+            "user_id": "user_123",
+            "run_config": {
+                "custom_metadata": {
+                    "user_oauth_token": user_oauth_token
+                }
+            }
+        },
+        class_method="stream_query"
     )
 
-    # Pass the user's oauth token dynamically in the run configuration
-    run_config = RunConfig(custom_metadata={"user_oauth_token": user_oauth_token})
+    response = await run_in_threadpool(
+        engine.execution_api_client.stream_query_reasoning_engine,
+        request=stream_request
+    )
 
-    async for event in runner.run_async(
-        user_id="user_123",
-        session_id="session_123",
-        new_message=user_query,
-        run_config=run_config
-    ):
-        print(f"[Runner Event] Author: {event.author}")
-        if event.content and event.content.parts:
-            for p in event.content.parts:
-                if p.text:
-                    print(f"  Text: {p.text}")
-                if p.function_call:
-                    print(f"  Function Call: {p.function_call.name}(args={p.function_call.args})")
-                if p.function_response:
-                    print(f"  Function Response: {p.function_response.name} -> {p.function_response.response}")
+    print("\n--- Deployed Router Agent Event Stream Response ---")
+    for chunk in response:
+        for parsed_json in yield_parsed_json(chunk):
+            if parsed_json is not None:
+                content_dict = parsed_json.get("content", {})
+                if content_dict and "parts" in content_dict:
+                    for part in content_dict["parts"]:
+                        if "text" in part:
+                            print(part["text"], end="")
+    print()
 
     print("\n=====================================================================")
     print("Execution Finished Successfully")
