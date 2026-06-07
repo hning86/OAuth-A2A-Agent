@@ -27,6 +27,7 @@ uv run adk deploy agent_engine \
     --project="$PROJECT_ID" \
     --region="$REGION" \
     --display_name="$DISPLAY_NAME" \
+    --agent_engine_id="4399461032813133824" \
     --otel_to_cloud \
     remote_agent
 

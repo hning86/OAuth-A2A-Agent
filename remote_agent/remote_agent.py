@@ -1,5 +1,5 @@
 import contextvars
-from typing import Any
+from typing import Any, Optional
 from google.adk.agents.llm_agent import Agent
 from google.adk.a2a.utils.agent_to_a2a import to_a2a
 from google.adk.tools import FunctionTool, ToolContext, McpToolset
@@ -65,13 +65,30 @@ class TokenExtractionMiddleware(BaseHTTPMiddleware):
 def propagate_headers_provider(readonly_context) -> dict[str, str]:
     headers = {}
     token = current_user_token.get()
+    if not token and readonly_context and readonly_context.run_config:
+        run_config = readonly_context.run_config
+        if run_config.custom_metadata:
+            token = run_config.custom_metadata.get("user_oauth_token")
     if token:
-        print("[Remote Agent Header Provider] Injecting User OAuth Token into tool request headers...")
+        print(f"[Remote Agent Header Provider] Injecting User OAuth Token into tool request headers: {token[:10]}...")
         headers["X-User-OAuth-Token"] = token
     gcp_project_id = os.getenv("GCP_PROJECT_ID")
     if gcp_project_id:
         headers["X-GCP-Project-Id"] = gcp_project_id
     return headers
+
+import urllib.request
+
+def get_gcp_identity_token(audience: str) -> Optional[str]:
+    url = f"http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/identity?audience={audience}"
+    req = urllib.request.Request(url)
+    req.add_header("Metadata-Flavor", "Google")
+    try:
+        with urllib.request.urlopen(req, timeout=2) as response:
+            return response.read().decode("utf-8")
+    except Exception as e:
+        print(f"[Remote Agent] Failed to fetch GCP Identity Token from metadata server: {e}")
+        return None
 
 from google.adk.tools.mcp_tool import SseConnectionParams
 
@@ -81,6 +98,9 @@ if mcp_server_url:
     print(f"[Remote Agent] Connecting to remote MCP server via SSE at: {mcp_server_url}")
     headers = {}
     gcp_identity_token = os.getenv("GCP_IDENTITY_TOKEN")
+    if not gcp_identity_token:
+        audience = mcp_server_url.split("/sse")[0]
+        gcp_identity_token = get_gcp_identity_token(audience)
     if gcp_identity_token:
         print("[Remote Agent] Injecting GCP Identity Token into request headers...")
         headers["Authorization"] = f"Bearer {gcp_identity_token}"
@@ -104,7 +124,7 @@ mcp_toolset = McpToolset(
 
 # Setup Remote Agent
 remote_data_agent = Agent(
-    model=VertexGemini(model="gemini-3.5-flash"),
+    model=VertexGemini(model="gemini-2.5-flash"),
     name="remote_data_agent",
     description="Agent with access to the custom BigQuery MCP tools.",
     instruction="Use get_popular_names to run analysis when the user asks.",

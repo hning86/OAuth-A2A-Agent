@@ -55,6 +55,9 @@ async def main():
 
     # 2. Inject environment variables for project
     os.environ["GCP_PROJECT_ID"] = "ninghai-ccai"
+    os.environ["GOOGLE_CLOUD_PROJECT"] = "ninghai-ccai"
+    os.environ["GOOGLE_GENAI_USE_VERTEXAI"] = "true"
+
 
     # 3. Setup Runner with the router agent
     print("\n--- Initializing ADK Runner with router_agent ---")
@@ -65,7 +68,7 @@ async def main():
     print("\n--- Running user query through the agentic chain ---")
     user_query = types.Content(
         role="user",
-        parts=[types.Part(text="Find the 5 most popular names in state MA")]
+        parts=[types.Part(text="Find the 5 most popular names in Utah")]
     )
 
     # Pass the user's oauth token dynamically in the run configuration
