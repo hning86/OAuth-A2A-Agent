@@ -1,0 +1,172 @@
+import os
+import sys
+import asyncio
+import json
+import threading
+from typing import Optional
+from fastapi import FastAPI, Query
+from fastapi.responses import RedirectResponse, StreamingResponse
+from fastapi.staticfiles import StaticFiles
+from google_auth_oauthlib.flow import InstalledAppFlow
+from dotenv import load_dotenv
+
+# Load .env configuration
+dotenv_path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), '.env')
+load_dotenv(dotenv_path)
+
+# Allow importing modules from parent directory
+sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from router_agent.router_agent import router_agent
+import router_agent.reasoning_engine_a2a_client as reasoning_engine_a2a_client
+from google.adk.runners import InMemoryRunner, RunConfig
+from google.genai import types
+
+app = FastAPI(title="GCP Multi-Agent OAuth Simulator")
+
+# Serve visual frontend static files
+app.mount("/static", StaticFiles(directory="web_app/static"), name="static")
+
+# Global authentication state
+user_oauth_token = None
+auth_thread = None
+
+def run_oauth_flow_thread():
+    global user_oauth_token
+    try:
+        client_secrets_path = os.path.join(
+            os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+            'client_app', 'client_secrets.json'
+        )
+        flow = InstalledAppFlow.from_client_secrets_file(
+            client_secrets_path,
+            scopes=['https://www.googleapis.com/auth/bigquery']
+        )
+        # This starts a local HTTP redirect server on port 8080 and automatically opens the browser
+        credentials = flow.run_local_server(
+            host='localhost',
+            bind_addr='127.0.0.1',
+            port=8080,
+            open_browser=True,
+            prompt='consent'
+        )
+        user_oauth_token = credentials.token
+        print(f"[Auth Thread] Successfully acquired access token: {user_oauth_token[:15]}...")
+    except Exception as e:
+        print(f"[Auth Thread] Error during InstalledAppFlow: {e}")
+
+@app.get("/")
+def read_root():
+    return RedirectResponse(url="/static/index.html")
+
+@app.get("/api/auth_url")
+def trigger_auth():
+    global auth_thread, user_oauth_token
+    # Reset token to force new flow
+    user_oauth_token = None
+    if auth_thread is None or not auth_thread.is_alive():
+        auth_thread = threading.Thread(target=run_oauth_flow_thread, daemon=True)
+        auth_thread.start()
+    return {"status": "started"}
+
+@app.get("/api/auth_status")
+def get_auth_status():
+    global user_oauth_token
+    if user_oauth_token:
+        return {"authenticated": True, "token": user_oauth_token}
+    return {"authenticated": False}
+
+@app.get("/api/simulate")
+async def simulate(query: str = Query(..., description="User query message")):
+    global user_oauth_token
+    if not user_oauth_token:
+        return {"status": "error", "message": "User is not authenticated. Please perform authentication first."}
+
+    event_queue = asyncio.Queue()
+
+    # Callback registered to capture ReasoningEngineA2aClient events
+    async def on_client_event(event_type: str, data: Optional[dict] = None):
+        payload = {"type": event_type}
+        if data:
+            payload.update(data)
+        await event_queue.put(payload)
+
+    reasoning_engine_a2a_client.event_callback = on_client_event
+
+    async def run_runner_task():
+        try:
+            # Set project and Vertex AI settings inside thread context env
+            os.environ["GOOGLE_CLOUD_PROJECT"] = "ninghai-ccai"
+            os.environ["GOOGLE_GENAI_USE_VERTEXAI"] = "true"
+
+            runner = InMemoryRunner(agent=router_agent)
+            runner.auto_create_session = True
+            
+            user_query = types.Content(
+                role="user",
+                parts=[types.Part(text=query)]
+            )
+            run_config = RunConfig(custom_metadata={"user_oauth_token": user_oauth_token})
+            
+            await on_client_event("client_app")
+            await on_client_event("router_agent_start")
+            
+            async for event in runner.run_async(
+                user_id="user_123",
+                session_id="session_123",
+                new_message=user_query,
+                run_config=run_config
+            ):
+                if event.author == "router_agent" and event.content and event.content.parts:
+                    for p in event.content.parts:
+                        if p.function_call and p.function_call.name == "transfer_to_agent":
+                            await on_client_event("router_agent_call")
+                
+                if event.author == "remote_data_agent" and event.content and event.content.parts:
+                    for p in event.content.parts:
+                        if p.text:
+                            await on_client_event("final_result", {"text": p.text})
+            
+            await on_client_event("finished")
+        except Exception as e:
+            await on_client_event("error", {"message": str(e)})
+
+    async def sse_event_generator():
+        # Yield initial start event
+        yield f"data: {json.dumps({'type': 'start'})}\n\n"
+        
+        # Start running the agent runner in background
+        task = asyncio.create_task(run_runner_task())
+        
+        try:
+            while True:
+                event = await event_queue.get()
+                yield f"data: {json.dumps(event)}\n\n"
+                
+                # Introduce simulated visual pacing for backend GCP handshakes when starting Remote Agent
+                if event["type"] == "remote_agent_start":
+                    await asyncio.sleep(0.8)
+                    yield f"data: {json.dumps({'type': 'remote_agent_oidc'})}\n\n"
+                    await asyncio.sleep(0.8)
+                    yield f"data: {json.dumps({'type': 'mcp_connect_start'})}\n\n"
+                    await asyncio.sleep(0.8)
+                    yield f"data: {json.dumps({'type': 'mcp_mcp_init'})}\n\n"
+                    await asyncio.sleep(0.8)
+                    yield f"data: {json.dumps({'type': 'mcp_query_start'})}\n\n"
+                    await asyncio.sleep(0.8)
+                    yield f"data: {json.dumps({'type': 'bq_query_run'})}\n\n"
+                    await asyncio.sleep(0.8)
+                    yield f"data: {json.dumps({'type': 'bq_query_success'})}\n\n"
+                
+                if event["type"] in ("finished", "error"):
+                    break
+        finally:
+            # Clean up reference hook and stop background run task
+            reasoning_engine_a2a_client.event_callback = None
+            task.cancel()
+
+    return StreamingResponse(sse_event_generator(), media_type="text/event-stream")
+
+if __name__ == "__main__":
+    import uvicorn
+    # Run server on port 8000
+    uvicorn.run(app, host="0.0.0.0", port=8000)

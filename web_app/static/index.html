@@ -1,0 +1,170 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>GCP Multi-Agent OAuth Token Propagation Simulator</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+    <div class="app-container">
+        <header>
+            <div class="logo">
+                <span class="pulse-dot"></span>
+                <h1>OAuth Token Propagation Flow</h1>
+            </div>
+            <div class="subtitle">Visualizing End-to-End User Credential Flow in GCP Multi-Agent Systems</div>
+        </header>
+
+        <main>
+            <!-- Control Panel -->
+            <section class="controls-card glass">
+                <h2>Simulation Controls</h2>
+                <div class="control-row">
+                    <div class="input-group">
+                        <label for="query-input">Query String</label>
+                        <input type="text" id="query-input" value="Find the 5 most popular names in Utah" placeholder="Enter query for BigQuery...">
+                    </div>
+                    <div class="button-group">
+                        <button id="auth-btn" class="btn btn-secondary">
+                            <span class="icon">🔑</span> Authenticate
+                        </button>
+                        <button id="run-btn" class="btn btn-primary" disabled>
+                            <span class="icon">🚀</span> Run Simulation
+                        </button>
+                    </div>
+                </div>
+                <div class="auth-status-container">
+                    <span class="status-label">Authentication Status:</span>
+                    <span id="auth-status" class="badge badge-red">Unauthenticated</span>
+                    <div id="token-display" class="token-display hidden">
+                        <span class="token-label">Token:</span>
+                        <code id="token-value">None</code>
+                    </div>
+                </div>
+            </section>
+
+            <!-- Visual Flow Diagram -->
+            <section class="flow-card glass">
+                <h2>Propagation Blueprint</h2>
+                <div class="flow-container">
+                    <!-- SVG Connectors Layer -->
+                    <svg class="connectors-svg" xmlns="http://www.w3.org/2000/svg">
+                        <defs>
+                            <linearGradient id="grad-active" x1="0%" y1="0%" x2="100%" y2="0%">
+                                <stop offset="0%" stop-color="#3b82f6" />
+                                <stop offset="100%" stop-color="#10b981" />
+                            </linearGradient>
+                        </defs>
+                        <!-- Connector Lines -->
+                        <path id="line-client-router" class="connector-line" d="" />
+                        <path id="line-router-interceptor" class="connector-line" d="" />
+                        <path id="line-interceptor-remote" class="connector-line" d="" />
+                        <path id="line-remote-mcp" class="connector-line" d="" />
+                        <path id="line-mcp-bq" class="connector-line" d="" />
+                        
+                        <!-- Glowing animated dot -->
+                        <circle id="token-dot" class="token-dot hidden" r="6" fill="#10b981" />
+                    </svg>
+
+                    <!-- Nodes Grid -->
+                    <div class="nodes-grid">
+                        <!-- Node 1: Client Web App -->
+                        <div id="node-client" class="node-item glass">
+                            <div class="node-header">
+                                <span class="node-indicator"></span>
+                                <span class="node-title">1. Client Web App</span>
+                            </div>
+                            <p class="node-desc">Acquires User OAuth code, exchanges for access token.</p>
+                            <div class="node-meta">
+                                <div class="meta-label">Access Token</div>
+                                <code id="node-client-token" class="meta-val">None</code>
+                            </div>
+                        </div>
+
+                        <!-- Node 2: Router Agent -->
+                        <div id="node-router" class="node-item glass">
+                            <div class="node-header">
+                                <span class="node-indicator"></span>
+                                <span class="node-title">2. Router Agent</span>
+                            </div>
+                            <p class="node-desc">Orchestrates tasks, calls tool-based agents via A2A.</p>
+                            <div class="node-meta">
+                                <div class="meta-label">Action</div>
+                                <code id="node-router-action" class="meta-val">Idle</code>
+                            </div>
+                        </div>
+
+                        <!-- Node 3: A2A Interceptor -->
+                        <div id="node-interceptor" class="node-item glass">
+                            <div class="node-header">
+                                <span class="node-indicator"></span>
+                                <span class="node-title">3. A2A Interceptor</span>
+                            </div>
+                            <p class="node-desc">Intercepts message call and appends User OAuth Token.</p>
+                            <div class="node-meta">
+                                <div class="meta-label">Header</div>
+                                <code id="node-interceptor-header" class="meta-val">None</code>
+                            </div>
+                        </div>
+
+                        <!-- Node 4: Remote Agent -->
+                        <div id="node-remote" class="node-item glass">
+                            <div class="node-header">
+                                <span class="node-indicator"></span>
+                                <span class="node-title">4. Remote A2A Agent</span>
+                            </div>
+                            <p class="node-desc">Runs in Vertex AI. Resolves GCP SA OIDC token.</p>
+                            <div class="node-meta">
+                                <div class="meta-label">Identity Audience</div>
+                                <code id="node-remote-oidc" class="meta-val">None</code>
+                            </div>
+                        </div>
+
+                        <!-- Node 5: Cloud Run MCP -->
+                        <div id="node-mcp" class="node-item glass">
+                            <div class="node-header">
+                                <span class="node-indicator"></span>
+                                <span class="node-title">5. Cloud Run MCP</span>
+                            </div>
+                            <p class="node-desc">Authenticates SSE with GCP OIDC, exposes BQ tools.</p>
+                            <div class="node-meta">
+                                <div class="meta-label">Auth Context</div>
+                                <code id="node-mcp-auth" class="meta-val">None</code>
+                            </div>
+                        </div>
+
+                        <!-- Node 6: BigQuery public -->
+                        <div id="node-bq" class="node-item glass">
+                            <div class="node-header">
+                                <span class="node-indicator"></span>
+                                <span class="node-title">6. BigQuery Engine</span>
+                            </div>
+                            <p class="node-desc">Validates User OAuth token permissions on dataset.</p>
+                            <div class="node-meta">
+                                <div class="meta-label">Query Status</div>
+                                <code id="node-bq-status" class="meta-val">Idle</code>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </section>
+
+            <!-- Logs & Console Panel -->
+            <section class="logs-card glass">
+                <div class="logs-header">
+                    <h2>Live Trace Console</h2>
+                    <button id="clear-logs-btn" class="btn-clear">Clear Logs</button>
+                </div>
+                <div id="logs-container" class="logs-container">
+                    <div class="log-entry system-log">System initialized. Awaiting user action...</div>
+                </div>
+            </section>
+        </main>
+    </div>
+    <script src="/static/app.js"></script>
+</body>
+</html>

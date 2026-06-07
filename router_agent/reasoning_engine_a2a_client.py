@@ -12,6 +12,9 @@ from a2a.types import TextPart as A2ATextPart
 from a2a.client.client_factory import ClientFactory as A2AClientFactory
 from a2a.client.client import ClientConfig as A2AClientConfig
 
+# Global hook for simulator events
+event_callback = None
+
 class ReasoningEngineA2aClient:
     """A2A Client that tunnels messages through Vertex AI Reasoning Engine execution API."""
     def __init__(self, reasoning_engine_id: str, region: str = "us-central1"):
@@ -52,6 +55,13 @@ class ReasoningEngineA2aClient:
         if not user_token:
             user_token = os.getenv("MOCK_USER_OAUTH_TOKEN", "user-google-access-token-xyz")
             
+        # Trigger the visual simulator callback if registered
+        global event_callback
+        if event_callback:
+            # We run it synchronously or schedule it since send_message is async
+            await event_callback("interceptor_start", {"token": user_token})
+            await event_callback("remote_agent_start", {"engine_id": self.reasoning_engine_id})
+
         # 3. Invoke Vertex AI Reasoning Engine execution client
         engine = ReasoningEngine(self.reasoning_engine_id)
         
