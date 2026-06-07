@@ -131,8 +131,7 @@ async def simulate(query: str = Query(..., description="User query message")):
             project_id = os.getenv("GOOGLE_CLOUD_PROJECT") or "ninghai-ccai"
             vertexai.init(project=project_id, location='us-central1')
 
-            # Look up reasoning engines dynamically from the registry at runtime
-            engines = await run_in_threadpool(ReasoningEngine.list)
+            engines = ReasoningEngine.list()
             
             router_display_name = "ADK Router Agent"
             remote_display_name = "ADK BigQuery Remote Agent"
